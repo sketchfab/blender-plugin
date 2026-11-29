@@ -8,8 +8,13 @@ import tempfile
 class TokenCache:
     @classmethod
     def read(cls):
+        if not cls.SKETCHFAB_CACHE_FILE:
+            return {}
+        no_follow = getattr(os, 'O_NOFOLLOW', 0)
+        if not no_follow and Path(cls.SKETCHFAB_CACHE_FILE).is_symlink():
+            raise OSError('Sketchfab cache is a symbolic link')
         try:
-            descriptor = os.open(cls.SKETCHFAB_CACHE_FILE, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+            descriptor = os.open(cls.SKETCHFAB_CACHE_FILE, os.O_RDONLY | no_follow)
         except FileNotFoundError:
             return {}
 
@@ -27,7 +32,10 @@ class TokenCache:
 
     @classmethod
     def write(cls, data):
+        if not cls.SKETCHFAB_CACHE_FILE:
+            raise OSError('Sketchfab cache directory is unavailable')
         destination = Path(cls.SKETCHFAB_CACHE_FILE)
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix='.cache-', dir=destination.parent)
         try:
             with os.fdopen(descriptor, 'w', encoding='utf-8') as cache:
@@ -44,6 +52,10 @@ class TokenCache:
         try:
             data = cls.read()
         except ValueError:
+            data = {}
+        except OSError:
+            if not Path(cls.SKETCHFAB_CACHE_FILE).is_symlink():
+                raise
             data = {}
         data[key] = value
         cls.write(data)

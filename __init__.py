@@ -46,7 +46,7 @@ bl_info = {
     'author': 'Sketchfab',
     'license': 'APACHE2',
     'deps': '',
-    'version': (1, 9, 0),
+    'version': (1, 9, 1),
     "blender": (2, 80, 0),
     'location': 'View3D > Tools > Sketchfab',
     'warning': '',
@@ -224,8 +224,8 @@ class Utils:
         root.select_set(True)
 
 class Cache(TokenCache):
-    SKETCHFAB_CACHE_FILE = os.path.join(
-        bpy.utils.user_resource('SCRIPTS', path='sketchfab_cache', create=True), '.cache')
+    directory = bpy.utils.user_resource('SCRIPTS', path='sketchfab_cache')
+    SKETCHFAB_CACHE_FILE = Path(directory) / '.cache' if directory else None
 
 
 # helpers
@@ -325,25 +325,22 @@ class SketchfabApi:
             print("Empty authorization header")
             self.headers = {}
 
-    def login(self):
+    def login(self, *, save_token=True):
         cached_login.cancel()
         cached_login.reset_account()
+        if save_token:
+            cached_login.session_login = None
         token = get_sketchfab_login_props().api_token
         if not token:
             set_login_status('ERROR', 'Enter your API token')
             return
-        try:
-            Cache.save_key('api_token', token)
-        except (OSError, ValueError, TypeError):
-            set_login_status('ERROR', 'Could not save the API token')
-            return
-        if cached_login.start(token):
+        if cached_login.start(token, save_token=save_token):
             return
         set_login_status('FILE_REFRESH', 'Logging in to Sketchfab…')
 
         def apply(result):
             if get_sketchfab_login_props().api_token == token:
-                cached_login.apply_result(result or {'error': 'unavailable'}, token)
+                cached_login.apply_result(result or {'error': 'unavailable'}, token, save_token=save_token)
             else:
                 set_login_status('INFO', 'Login cancelled; please try again')
 
@@ -358,9 +355,11 @@ class SketchfabApi:
     def logout(self):
         cached_login.cancel()
         cached_login.reset_account()
+        cached_login.session_login = None
         try:
             Cache.delete_keys('api_token', 'access_token', 'username')
         except OSError:
+            cached_login.restore_from_disk = False
             set_login_status('ERROR', 'Logged out. Could not remove the cached API token.')
 
         props = get_sketchfab_props()
@@ -1633,14 +1632,10 @@ def activate_plugin():
 
     global is_plugin_enabled
     is_plugin_enabled = True
-    try:
-        api_token = Cache.get_key('api_token')
-    except (OSError, ValueError, TypeError):
-        api_token = None
-        set_login_status('ERROR', 'Could not read the cached API token')
+    api_token = cached_login.cached_token()
     if isinstance(api_token, str) and api_token:
         login_props.api_token = api_token
-        props.skfb_api.login()
+        props.skfb_api.login(save_token=False)
 
     queue_request('json', {'url': Config.SKETCHFAB_PLUGIN_VERSION}, {}, check_plugin_version)
 
