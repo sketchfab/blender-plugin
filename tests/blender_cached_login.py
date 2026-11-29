@@ -67,6 +67,8 @@ addon.requests.get = unexpected_network
 def reset(token='synthetic-test-token', mode='ok'):
     login.cancel()
     login.reset_account()
+    login.session_login = None
+    login.restore_from_disk = True
     addon.is_plugin_enabled = False
     addon.get_sketchfab_login_props().api_token = ''
     Path(addon.Cache.SKETCHFAB_CACHE_FILE).write_text(json.dumps({'api_token': token}))
@@ -230,6 +232,15 @@ def tests():
     assert api.is_user_logged()
     checks.append('Manual retry uses the asynchronous login path')
 
+    for mode in ('rejected', 'unavailable'):
+        reset(token='previous-test-token', mode=mode)
+        addon.get_sketchfab_login_props().api_token = 'synthetic-test-token'
+        api.login()
+        yield finished
+        assert not api.is_user_logged()
+        assert addon.Cache.get_key('api_token') == 'previous-test-token'
+    checks.append('Rejected or unverified manual tokens leave the previous cache intact')
+
     reset(mode='slow')
     login.TIMEOUT = 0.4
     login.schedule_restore()
@@ -271,7 +282,7 @@ def tests():
     assert not api.is_user_logged() and not addon.Cache.get_key('api_token')
     checks.append('Logout cancels pending login and removes credentials')
 
-    reset()
+    reset(token='previous-test-token')
     binary = login.interpreter
     login.interpreter = lambda: None
     login.schedule_restore()
@@ -282,6 +293,7 @@ def tests():
     yield lambda: not addon.background_requests
     login.interpreter = binary
     assert api.is_user_logged()
+    assert addon.Cache.get_key('api_token') == 'synthetic-test-token'
     checks.append('Manual login uses a background Blender process when standalone Python is unavailable')
 
     reset()
@@ -304,6 +316,7 @@ def tests():
     api.login()
     yield finished
     assert api.is_user_logged()
+    assert addon.Cache.get_key('api_token') == 'synthetic-test-token'
     checks.append('Manual login repairs a corrupt cache')
 
     reset()
@@ -316,6 +329,28 @@ def tests():
     yield finished
     assert api.is_user_logged() and addon.get_sketchfab_login_props().api_token
     checks.append('Opening a file restores authentication into new WindowManager state')
+
+    reset(token='previous-test-token')
+    addon.get_sketchfab_login_props().api_token = 'synthetic-test-token'
+    with patch.object(addon.Cache, 'write', side_effect=PermissionError('Synthetic write denial')):
+        bpy.ops.wm.sketchfab_login()
+        yield finished
+        assert api.is_user_logged()
+        assert addon.Cache.get_key('api_token') == 'previous-test-token'
+        assert 'Logged in for this session' in addon.get_sketchfab_login_props().status
+        addon.Config.SKETCHFAB_ME = f'{base}/unavailable'
+        bpy.ops.wm.open_mainfile(filepath=str(WORK / 'synthetic.blend'))
+        yield finished
+        assert api.headers == {'Authorization': 'Token synthetic-test-token'}
+        assert 'Logged in for this session' in addon.get_sketchfab_login_props().status
+
+        with patch.object(api, 'search'):
+            bpy.ops.wm.sketchfab_login(authenticate=False)
+        addon.Config.SKETCHFAB_ME = f'{base}/ok'
+        bpy.ops.wm.open_mainfile(filepath=str(WORK / 'synthetic.blend'))
+        yield finished
+        assert not api.is_user_logged()
+    checks.append('Unsaved login survives file loads, and logout clears the session despite a write denial')
 
     reset(mode='slow')
     login.schedule_restore()

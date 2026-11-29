@@ -15,6 +15,9 @@ class CachedLogin:
         self.job = None
         self.retired = []
         self.token = None
+        self.save_token = False
+        self.session_login = None
+        self.restore_from_disk = True
         self.started = 0
         self.wm_pointer = None
         self.was_enabled = False
@@ -87,6 +90,7 @@ class CachedLogin:
     def unregister(self):
         self.registered = False
         self.cancel()
+        self.session_login = None
         handlers = self.addon.bpy.app.handlers
         for name, callback in (('load_pre', self.before_load), ('load_post', self.after_load),
                                ('quit_pre', self.before_quit)):
@@ -100,16 +104,26 @@ class CachedLogin:
             return None
         if self.addon.bpy.context.window_manager is None:
             return 0.1
-        try:
-            token = self.addon.Cache.get_key('api_token')
-        except (OSError, ValueError, TypeError):
-            self.addon.set_login_status('ERROR', 'Could not read the cached API token')
+        if self.session_login is not None:
+            token, result = self.session_login
+            self.apply_result(result, token)
+            self.addon.redraw_sketchfab()
             return None
+        token = self.cached_token()
         if token:
             self.start(token)
         return None
 
-    def start(self, token):
+    def cached_token(self):
+        if not self.restore_from_disk:
+            return None
+        try:
+            return self.addon.Cache.get_key('api_token')
+        except (OSError, ValueError, TypeError):
+            self.addon.set_login_status('ERROR', 'Could not read the cached API token')
+            return None
+
+    def start(self, token, *, save_token=False):
         self.cancel()
         if not self.registered or not isinstance(token, str) or not token:
             return False
@@ -144,6 +158,7 @@ class CachedLogin:
         login = self.addon.get_sketchfab_login_props()
         login.api_token = token
         self.token = token
+        self.save_token = save_token
         self.wm_pointer = self.addon.bpy.context.window_manager.as_pointer()
         self.started = time.monotonic()
         self.addon.is_plugin_enabled = True
@@ -216,14 +231,25 @@ class CachedLogin:
                         raise ValueError('Invalid account data')
         except (ValueError, KeyError, TypeError):
             result = {'error': 'unavailable'}
-        self.apply_result(result, self.token)
+        self.apply_result(result, self.token, save_token=self.save_token)
         self.token = None
         self.addon.redraw_sketchfab()
         return None
 
-    def apply_result(self, result, token):
-        api = self.addon.get_sketchfab_login_props().skfb_api
+    def apply_result(self, result, token, *, save_token=False):
+        login = self.addon.get_sketchfab_login_props()
+        api = login.skfb_api
         if 'error' not in result:
+            if save_token:
+                try:
+                    self.addon.Cache.save_key('api_token', token)
+                except (OSError, ValueError, TypeError):
+                    self.session_login = token, result
+                else:
+                    self.session_login = None
+                    self.restore_from_disk = True
+            login.api_token = token
+            self.addon.is_plugin_enabled = True
             api.username = result['username']
             api.display_name = result['displayName']
             api.plan_type = result['account']
@@ -231,7 +257,9 @@ class CachedLogin:
             api.user_has_orgs = result['user_has_orgs']
             api.orgs_check_failed = result['orgs_check_failed']
             api.build_headers()
-            if api.orgs_check_failed:
+            if self.session_login is not None:
+                self.addon.set_login_status('ERROR', 'Could not save the API token. Logged in for this session.')
+            elif api.orgs_check_failed:
                 self.addon.set_login_status('ERROR', 'Logged in; could not check organizations. Log in again to retry.')
             else:
                 self.addon.set_login_status('INFO', '')

@@ -32,7 +32,7 @@ Login (mandatory to import or export models) is done with your API token, availa
 
 Your Sketchfab username should then be displayed upon successful login, and you will gain access to the full import and export capabilities of the add-on.
 
-Please note that your API token is stored in a temporary file on your local machine (to automatically log you in when starting Blender). You can clear it by simply logging out of your Sketchfab account through the **Log Out** button.
+The add-on saves your verified API token in Blender’s `scripts/sketchfab_cache/.cache` file for automatic login. Use **Logout** to clear the saved token. If the add-on reports that it couldn’t save the token, you can use Sketchfab until you close Blender. Check that Blender can write to `sketchfab_cache` to restore automatic login.
 
 With a cached token, the add-on restores your login in the background without requiring **Activate add-on**. Startup does not run a model search; click the search button to browse. If automatic restoration is unavailable, use **Activate add-on**. Network failures keep the cached token so you can retry **Log in**; rejected tokens are removed from the cache.
 
