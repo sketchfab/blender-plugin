@@ -1,10 +1,12 @@
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
 import stat
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from token_cache import TokenCache
 
@@ -20,13 +22,25 @@ class TokenCacheTests(unittest.TestCase):
 
         self.cache = Cache
 
-    @unittest.skipUnless(hasattr(os, 'fchmod'), 'POSIX file modes')
+    @unittest.skipUnless(os.name == 'posix' and hasattr(os, 'fchmod'), 'POSIX file modes')
     def test_new_and_legacy_files_use_owner_only_permissions(self):
         self.cache.save_key('api_token', 'synthetic')
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
         self.path.chmod(0o644)
         self.assertEqual(self.cache.get_key('api_token'), 'synthetic')
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_windows_cache_restore_and_save_skip_posix_permission_change(self):
+        self.path.write_text('{"api_token": "previous"}')
+        self.path.chmod(0o644)
+        windows_os = Mock(wraps=os, O_NOFOLLOW=0, O_RDONLY=os.O_RDONLY)
+        windows_os.name = 'nt'
+        windows_os.fchmod = Mock(side_effect=PermissionError(13, 'Access is denied'))
+        with patch('token_cache.os', windows_os):
+            self.assertEqual(self.cache.get_key('api_token'), 'previous')
+            self.cache.save_key('api_token', 'replacement')
+            self.assertEqual(self.cache.get_key('api_token'), 'replacement')
+            windows_os.fchmod.assert_not_called()
 
     def test_manual_save_recovers_from_invalid_json_or_non_object_cache(self):
         for raw in ('bad json', 'null', '[]'):
@@ -72,10 +86,22 @@ class TokenCacheTests(unittest.TestCase):
 
     def test_failed_replacement_leaves_original_and_removes_temporary_file(self):
         self.cache.save_key('api_token', 'original')
-        with patch('token_cache.os.replace', side_effect=OSError), self.assertRaises(OSError):
-            self.cache.save_key('api_token', 'replacement')
+        error = PermissionError(13, 'Sensitive exception message', self.path)
+        error.winerror = 5
+        output = io.StringIO()
+        with patch('token_cache.os.replace', side_effect=error), redirect_stdout(output):
+            with self.assertRaises(PermissionError):
+                self.cache.save_key('api_token', 'replacement')
+        self.assertEqual(output.getvalue(), '[Sketchfab] Replace token cache failed: PermissionError errno=13 winerror=5\n')
         self.assertEqual(self.cache.get_key('api_token'), 'original')
         self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_invalid_cache_logs_the_read_failure_without_its_contents(self):
+        self.path.write_text('invalid cache containing a synthetic token')
+        output = io.StringIO()
+        with redirect_stdout(output), self.assertRaises(ValueError):
+            self.cache.read()
+        self.assertEqual(output.getvalue(), '[Sketchfab] Read token cache failed: JSONDecodeError\n')
 
     def test_logout_clears_credential_fields(self):
         self.cache.write({'api_token': 'synthetic', 'access_token': 'legacy', 'username': 'test', 'other': 1})
