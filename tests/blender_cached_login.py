@@ -132,6 +132,19 @@ def tests():
         assert result.license == 'Fixture license' and result.animated == 'Yes (1 animation(s))'
     checks.append('Restricted search, pagination, and model metadata use background requests')
 
+    with patch.object(addon.Config, 'BASE_SEARCH', base + '/search?type=models&partial=1'):
+        api.search(query)
+        yield lambda: api.search_request is None
+        partial_uid = '2' * 32
+        assert list(addon.get_sketchfab_props().search_results['current']) == [uid, partial_uid]
+        assert addon.get_sketchfab_model(partial_uid).author == 'Unknown author'
+        assert not api.search_error and api.next_results_url == base + '/search?page=2'
+    with patch.object(addon.Config, 'BASE_SEARCH', base + '/search?type=models&invalid_page=1'):
+        api.search(query)
+        yield lambda: api.search_request is None
+        assert api.search_error
+    checks.append('Search retains valid rows with missing metadata and reports an invalid page')
+
     addon.check_plugin_version([{'tag_name': '2.0.0', 'prerelease': True}, {'tag_name': '1.7.20'}])
     assert addon.get_sketchfab_props().is_latest_version == 1
     major, minor, _ = addon.bl_info['version']
