@@ -795,7 +795,7 @@ def draw_model_info(layout, model, context):
     else:
         ui_model_props.label(text='Fetching..')
 
-    if model.vertex_count and model.face_count:
+    if all(isinstance(count, (int, float)) and count > 0 for count in (model.vertex_count, model.face_count)):
         ui_model_stats = ui_model_props.row()
         ui_model_stats.label(text='Verts: {}  |  Faces: {}'.format(Utils.humanify_number(model.vertex_count), Utils.humanify_number(model.face_count)), icon='MESH_DATA')
 
@@ -955,12 +955,18 @@ def poll_search():
         origin_url = api.search_url
         if not isinstance(results, dict) or not isinstance(results.get('results'), list):
             raise ValueError('Invalid search response')
-        models = OrderedDict((result['uid'], SketchfabModel(result)) for result in results['results'])
+        models = OrderedDict()
+        valid_results = []
+        for result in results['results']:
+            uid = result.get('uid') if isinstance(result, dict) else None
+            if isinstance(uid, str) and MODEL_UID.fullmatch(uid):
+                models[uid] = SketchfabModel(result)
+                valid_results.append(result)
         clear_search()
         skfb.search_results['current'] = models
         api.next_results_url = search_cursor(origin_url, results.get('next'))
         api.prev_results_url = search_cursor(origin_url, results.get('previous'))
-        request_thumbnails(results['results'], models)
+        request_thumbnails(valid_results, models)
     except (KeyError, TypeError, ValueError):
         api.search_error = 'Could not load Sketchfab results. Try again.'
 
@@ -1370,16 +1376,17 @@ class SketchfabLogger(bpy.types.Operator):
 
 class SketchfabModel:
     def __init__(self, json_data):
-        self.title = str(json_data['name'])
-        self.author = json_data['user']['displayName']
+        self.title = str(json_data.get('name') or 'Sketchfab Model')
+        user = json_data.get('user')
+        author = user.get('displayName') if isinstance(user, dict) else None
+        self.author = author if isinstance(author, str) and author else 'Unknown author'
         self.uid = json_data['uid']
-        if not MODEL_UID.fullmatch(self.uid):
-            raise ValueError('Invalid model ID in search results')
-        self.vertex_count = json_data['vertexCount']
-        self.face_count = json_data['faceCount']
+        self.vertex_count = json_data.get('vertexCount')
+        self.face_count = json_data.get('faceCount')
 
-        gltf = (json_data.get('archives') or {}).get('gltf') or {}
-        size = gltf.get('size')
+        archives = json_data.get('archives')
+        gltf = archives.get('gltf') if isinstance(archives, dict) else None
+        size = gltf.get('size') if isinstance(gltf, dict) else None
         self.download_size = Utils.humanify_size(size) if isinstance(size, (int, float)) and size > 0 else None
 
         self.thumbnail_url = (os.path.join(Config.SKETCHFAB_THUMB_DIR, f'{self.uid}.jpeg')

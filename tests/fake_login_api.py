@@ -37,6 +37,11 @@ class Handler(BaseHTTPRequestHandler):
                      'user': {'displayName': 'Author'}, 'archives': {'gltf': {}},
                      'thumbnails': {'images': [{'url': host + '/thumbnail', 'height': 96}]}}
             page = {'results': [model]}
+            if query.get('partial') == ['1']:
+                page['results'].extend([{'uid': '2' * 32, 'name': 'Missing metadata', 'archives': []},
+                                        {'uid': 'invalid'}, {'name': 'No ID'}, None])
+            if query.get('invalid_page') == ['1']:
+                page['results'] = None
             if second_page:
                 page['previous'] = 'https://unrelated.example/search'
             else:
