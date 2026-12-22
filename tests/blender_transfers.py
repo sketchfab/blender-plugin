@@ -99,6 +99,17 @@ def tests():
 
     assert bpy.ops.wm.sketchfab_export() == {'RUNNING_MODAL'}
     job = addon.active_upload.job
+    preparing = job.process
+    with patch.object(api, 'search'):
+        assert bpy.ops.wm.sketchfab_login(authenticate=False) == {'FINISHED'}
+    assert addon.active_upload is None and not api.is_user_logged()
+    yield lambda: job.directory is None
+    assert job.process is preparing and not (WORK / 'upload.json').exists()
+    api.headers = {'Authorization': 'Token synthetic'}
+    api.plan_type = 'basic'
+
+    assert bpy.ops.wm.sketchfab_export() == {'RUNNING_MODAL'}
+    job = addon.active_upload.job
     prepare_pid = job.process.pid
     read_prepared_export = job.read_prepared_export
     limit = None

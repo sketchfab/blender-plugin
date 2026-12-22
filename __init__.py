@@ -353,6 +353,8 @@ class SketchfabApi:
         return len(self.plan_type) and self.plan_type not in ['basic', 'plus']
 
     def logout(self):
+        if active_upload is not None and not active_upload.size_only:
+            active_upload.cancel(bpy.context)
         cached_login.cancel()
         cached_login.reset_account()
         cached_login.session_login = None
